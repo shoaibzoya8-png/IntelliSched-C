@@ -1,0 +1,7 @@
+intellisched
+scheduler
+*.o
+*.out
+*.backup
+main_backup.c
+mlfq_backup.c
