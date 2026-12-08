@@ -142,3 +142,10 @@ Developed as an Operating Systems academic project.
 ---
 
 **IntelliSched-C — Intelligent Scheduling and Resource Management Simulator**
+
+## AI Usage Declaration
+
+Claude (Anthropic) was used to review the first version of this project and to write
+major changes: the menu and input validation, the restructured schedulers, the KNN
+model and evaluation, the real process execution (fork, signals, pipe), the automated
+tests and the related README text.
