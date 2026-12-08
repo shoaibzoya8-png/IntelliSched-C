@@ -28,14 +28,21 @@ The simulator calculates:
 - Helps visualize CPU scheduling behavior.
 
 ### 3. Algorithm Comparison
-- Compares the performance of different scheduling algorithms.
-- Displays average waiting and turnaround times.
-- Helps identify suitable scheduling algorithms.
+- Runs all five schedulers on the same input and shows waiting, turnaround and response time.
 
 ### 4. AI-Based Scheduler
-- Recommends a scheduling algorithm based on process information.
-- Uses a KNN-based prediction approach.
-- Provides an intelligent scheduling recommendation.
+- A KNN model (K = 5) chooses a scheduling algorithm, and the program runs that algorithm.
+- Features: process count, average burst, burst standard deviation, average arrival gap, average priority.
+- Training data: 600 generated workloads, labelled by the algorithm with the lowest average waiting time.
+- Evaluation compares FCFS, a simple heuristic, KNN and an oracle (best of the five) on normal, heavy and boundary workloads, and saves `results.csv`.
+- Limitation: burst times are assumed to be known in advance. SJF is often optimal here, so KNN has little room to beat the heuristic.
+
+### Real Process Execution (menu option 9)
+- The KNN model chooses a scheduler, which builds the schedule (Gantt chart).
+- The parent creates one child per process with `fork()` and dispatches them with `SIGCONT` and `SIGSTOP`.
+- Children report CPU time back through a `pipe`; the parent uses `waitpid` and handles Ctrl+C.
+- 1 time unit = 50 ms. Limits: 20 processes, 600 time units.
+- Limitations: the order is computed before execution, arrivals are simulated, and measured times vary slightly between runs.
 
 ### 5. Memory Management
 Implements four page replacement algorithms:
@@ -65,43 +72,6 @@ The simulator displays page faults and page replacement results.
 - Build System: GNU Make
 - Operating System: Linux / Ubuntu
 - Header Files: Standard C libraries
-
-## Project Structure
-
-```text
-IntelliSched-C/
-│
-├── include/
-│   ├── ai_scheduler.h
-│   ├── bankers.h
-│   ├── comparison.h
-│   ├── deadlock.h
-│   ├── gantt.h
-│   ├── knn.h
-│   ├── memory.h
-│   ├── process.h
-│   └── scheduler.h
-│
-├── src/
-│   ├── ai_scheduler.c
-│   ├── bankers.c
-│   ├── comparison.c
-│   ├── deadlock.c
-│   ├── fcfs.c
-│   ├── main.c
-    ├── gantt.c
-│   ├── knn.c
-│   ├── mlfq.c
-│   ├── priority.c
-│   ├── process.c
-│   ├── round_robin.c
-│   ├── sjf.c
-│   └── memory/
-│       └── page_replacement.c
-│
-├── Makefile
-└── README.md
-```
 
 ## Installation and Execution
 
@@ -145,12 +115,9 @@ make clean
 
 ## How to Use
 
-1. Compile the project using `make`.
-2. Run the program using `make run`.
-3. Follow the menu displayed in the terminal.
-4. Enter the required process and resource information.
-5. Select the scheduling or memory management operation.
-6. View the calculated results and recommendations.
+Run `make run` and pick an option from the menu. Enter processes (option 1) before options 3, 4 or 9.
+
+Run the tests with `make test`.
 
 ## Project Objectives
 
@@ -166,8 +133,7 @@ make clean
 - Add more scheduling algorithms.
 - Improve AI-based scheduling recommendations.
 - Add graphical visualization.
-- Improve input validation and error handling.
-- Add automated testing.
+- Make scheduling decisions online while processes are running.
 
 ## Author
 

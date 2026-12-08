@@ -1,349 +1,133 @@
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-
+#include <math.h>
 #include "knn.h"
-#include "scheduler.h"
+#include "workload.h"
 
-#define FEATURE_COUNT KNN_FEATURE_COUNT
+#define TRAINING_SEED 12345u
 
-// Algorithm classes:
-// 0 = FCFS
-// 1 = SJF
-// 2 = Round Robin
-// 3 = Priority
-// 4 = MLFQ
+typedef struct {
+    float f[KNN_FEATURES];
+    Algorithm label;
+} Sample;
 
-static const char *algorithm_names[] = {
-    "FCFS",
-    "SJF",
-    "Round Robin",
-    "Priority",
-    "MLFQ"
-};
+static Sample data[KNN_TRAINING_SIZE];
+static float low[KNN_FEATURES], high[KNN_FEATURES];
+static int trained_quantum = 0;
 
-static TrainingSample training_data[KNN_TRAINING_SIZE];
-
-static int silence_stdout(void)
+void knn_features(const Process p[], int count, float f[KNN_FEATURES])
 {
-    fflush(stdout);
-
-    int saved_stdout = dup(STDOUT_FILENO);
-    int devnull = open("/dev/null", O_WRONLY);
-
-    if (saved_stdout < 0 || devnull < 0) {
-        if (saved_stdout >= 0)
-            close(saved_stdout);
-
-        if (devnull >= 0)
-            close(devnull);
-
-        return -1;
-    }
-
-    if (dup2(devnull, STDOUT_FILENO) < 0) {
-        close(saved_stdout);
-        close(devnull);
-        return -1;
-    }
-
-    close(devnull);
-    return saved_stdout;
-}
-
-static void restore_stdout(int saved_stdout)
-{
-    if (saved_stdout >= 0) {
-        fflush(stdout);
-        dup2(saved_stdout, STDOUT_FILENO);
-        close(saved_stdout);
-    }
-}
-
-static float average_waiting_time(Process processes[], int count)
-{
-    float total = 0;
+    float burst = 0, priority = 0, square = 0;
+    int first = p[0].arrival_time, last = p[0].arrival_time;
 
     for (int i = 0; i < count; i++) {
-        total += processes[i].waiting_time;
+        burst += p[i].burst_time;
+        priority += p[i].priority;
+
+        if (p[i].arrival_time < first) first = p[i].arrival_time;
+        if (p[i].arrival_time > last)  last = p[i].arrival_time;
     }
 
-    return total / count;
+    burst /= count;
+
+    for (int i = 0; i < count; i++)
+        square += (p[i].burst_time - burst) * (p[i].burst_time - burst);
+
+    f[0] = count;
+    f[1] = burst;
+    f[2] = sqrtf(square / count);
+    f[3] = count > 1 ? (float)(last - first) / (count - 1) : 0;
+    f[4] = priority / count;
 }
 
-static int evaluate_workload(Process original[], int count)
+/* On a tie the earlier entry in 'order' wins (simpler algorithm first) */
+Algorithm oracle_best(const Process p[], int count, int quantum, GanttChart *chart)
 {
-    Process copies[5][MAX_PROCESSES];
-    float averages[5];
+    static const Algorithm order[ALGO_COUNT] =
+        {ALGO_FCFS, ALGO_SJF, ALGO_PRIORITY, ALGO_RR, ALGO_MLFQ};
 
-    for (int i = 0; i < 5; i++) {
-        memcpy(copies[i], original, count * sizeof(Process));
-    }
+    Algorithm best = order[0];
+    float best_wait = run_algorithm(best, p, count, quantum, 0, chart).waiting;
 
-    int saved_stdout = silence_stdout();
+    for (int i = 1; i < ALGO_COUNT; i++) {
+        float wait = run_algorithm(order[i], p, count, quantum, 0, chart).waiting;
 
-    GanttChart chart;
-
-    initialize_gantt(&chart);
-    fcfs_schedule(copies[0], count, &chart);
-
-    sjf_schedule(copies[1], count);
-
-    round_robin(copies[2], count, 2);
-
-    priority_schedule(copies[3], count);
-
-    initialize_gantt(&chart);
-    mlfq_schedule(copies[4], count, &chart);
-
-    restore_stdout(saved_stdout);
-
-    for (int i = 0; i < 5; i++) {
-        averages[i] = average_waiting_time(copies[i], count);
-    }
-
-    int best_algorithm = 0;
-    float best_waiting = averages[0];
-
-    int tie_count = 1;
-    static int tie_breaker = 0;
-
-    for (int i = 1; i < 5; i++) {
-
-        if (averages[i] < best_waiting - 0.0001f) {
-
-            best_waiting = averages[i];
-            best_algorithm = i;
-            tie_count = 1;
-
-        }
-        else if (averages[i] - best_waiting < 0.0001f &&
-                 best_waiting - averages[i] < 0.0001f) {
-
-            tie_count++;
-
-            if (tie_breaker % tie_count == 0) {
-                best_algorithm = i;
-            }
+        if (wait < best_wait - 0.0001f) {
+            best_wait = wait;
+            best = order[i];
         }
     }
 
-    tie_breaker++;
-
-    return best_algorithm;
+    return best;
 }
 
-static void generate_training_data(void)
+void knn_train(int quantum, GanttChart *chart)
 {
-    int class_counts[5] = {0};
-
-    for (int sample = 0; sample < KNN_TRAINING_SIZE; sample++) {
-
-        Process workload[MAX_PROCESSES] = {0};
-
-        int count = 2 + (sample % 5);
-
-        float total_burst = 0;
-        float total_priority = 0;
-
-        for (int p = 0; p < count; p++) {
-
-            workload[p].pid = p + 1;
-
-            workload[p].arrival_time =
-                (sample * 3 + p * 2) % 7;
-
-            workload[p].burst_time =
-                1 + ((sample * 7 + p * 3) % 10);
-
-            workload[p].priority =
-                1 + ((sample + p * 2) % 5);
-
-            total_burst += workload[p].burst_time;
-            total_priority += workload[p].priority;
-        }
-
-        training_data[sample].process_count = count;
-
-        training_data[sample].avg_burst_time =
-            total_burst / count;
-
-        training_data[sample].avg_priority =
-            total_priority / count;
-
-        training_data[sample].algorithm_class =
-            evaluate_workload(workload, count);
-
-        class_counts[training_data[sample].algorithm_class]++;
-    }
-
-    printf("\n========== KNN TRAINING DISTRIBUTION ==========\n");
-
-    for (int i = 0; i < 5; i++) {
-
-        printf("%-12s : %d samples\n",
-               algorithm_names[i],
-               class_counts[i]);
-    }
-
-    printf("===============================================\n");
-}
-
-void knn_recommend(
-    Process processes[],
-    int count,
-    ComparisonResult results[],
-    int result_count
-)
-{
-    if (count <= 0 || result_count <= 0) {
-        printf("\nKNN: Insufficient data.\n");
+    if (quantum == trained_quantum)
         return;
+
+    workload_seed(TRAINING_SEED);
+
+    for (int s = 0; s < KNN_TRAINING_SIZE; s++) {
+        Process p[MAX_PROCESSES];
+        int count = workload_generate(p, s % 3 == 0 ? LOAD_HEAVY : LOAD_NORMAL);
+
+        knn_features(p, count, data[s].f);
+        data[s].label = oracle_best(p, count, quantum, chart);
+
+        for (int j = 0; j < KNN_FEATURES; j++) {
+            if (s == 0 || data[s].f[j] < low[j])  low[j] = data[s].f[j];
+            if (s == 0 || data[s].f[j] > high[j]) high[j] = data[s].f[j];
+        }
     }
 
-    if (KNN_K <= 0 || KNN_K > KNN_TRAINING_SIZE) {
-        printf("\nKNN: Invalid K value.\n");
-        return;
+    trained_quantum = quantum;
+}
+
+Algorithm knn_predict(const Process p[], int count)
+{
+    float f[KNN_FEATURES];
+    float distance[KNN_TRAINING_SIZE];
+    int used[KNN_TRAINING_SIZE] = {0};
+    float votes[ALGO_COUNT] = {0};
+
+    knn_features(p, count, f);
+
+    /* Squared Euclidean distance on min-max scaled features */
+    for (int s = 0; s < KNN_TRAINING_SIZE; s++) {
+        distance[s] = 0;
+
+        for (int j = 0; j < KNN_FEATURES; j++) {
+            float range = high[j] > low[j] ? high[j] - low[j] : 1;
+            float d = (f[j] - data[s].f[j]) / range;
+            distance[s] += d * d;
+        }
     }
 
-    generate_training_data();
-
-    float avg_burst = 0;
-    float avg_priority = 0;
-
-    for (int i = 0; i < count; i++) {
-
-        avg_burst += processes[i].burst_time;
-        avg_priority += processes[i].priority;
-    }
-
-    avg_burst /= count;
-    avg_priority /= count;
-
-    float distances[KNN_TRAINING_SIZE];
-
-    // Calculate normalized squared Euclidean distances
-
-    for (int i = 0; i < KNN_TRAINING_SIZE; i++) {
-
-        float d1 =
-            (count - training_data[i].process_count) / 5.0f;
-
-        float d2 =
-            (avg_burst - training_data[i].avg_burst_time) / 10.0f;
-
-        float d3 =
-            (avg_priority - training_data[i].avg_priority) / 4.0f;
-
-        distances[i] =
-            d1 * d1 +
-            d2 * d2 +
-            d3 * d3;
-    }
-
-    // Distance-weighted voting
-
-    float weighted_votes[5] = {0};
-
-    // Find K nearest neighbors
-
-    int selected[KNN_K];
-
+    /* K nearest neighbours; closer ones get a bigger vote */
     for (int k = 0; k < KNN_K; k++) {
-
         int nearest = -1;
-        float min_distance = 999999.0f;
 
-        for (int i = 0; i < KNN_TRAINING_SIZE; i++) {
+        for (int s = 0; s < KNN_TRAINING_SIZE; s++)
+            if (!used[s] && (nearest == -1 || distance[s] < distance[nearest]))
+                nearest = s;
 
-            int already_selected = 0;
-
-            for (int j = 0; j < k; j++) {
-
-                if (selected[j] == i) {
-                    already_selected = 1;
-                    break;
-                }
-            }
-
-            if (!already_selected &&
-                distances[i] < min_distance) {
-
-                min_distance = distances[i];
-                nearest = i;
-            }
-        }
-
-        if (nearest < 0) {
-            printf("\nKNN: Unable to find nearest neighbor.\n");
-            return;
-        }
-
-        selected[k] = nearest;
-
-        int algorithm =
-            training_data[nearest].algorithm_class;
-
-        // Closer samples receive higher voting weight
-
-        weighted_votes[algorithm] +=
-            1.0f / (1.0f + distances[nearest]);
+        used[nearest] = 1;
+        votes[data[nearest].label] += 1.0f / (0.001f + distance[nearest]);
     }
 
-    // Select class with highest weighted vote
+    int best = 0;
 
-    int best_class = 0;
+    for (int a = 1; a < ALGO_COUNT; a++)
+        if (votes[a] > votes[best])
+            best = a;
 
-    float best_weight = weighted_votes[0];
-
-    for (int i = 1; i < 5; i++) {
-
-        if (weighted_votes[i] > best_weight) {
-
-            best_weight = weighted_votes[i];
-            best_class = i;
-        }
-    }
-
-    // Find predicted algorithm in comparison results
-
-    int found = 0;
-
-    printf("\n========== KNN MACHINE LEARNING ==========\n");
-
-    printf("Processes analyzed: %d\n", count);
-
-    printf("Average Burst Time: %.2f\n", avg_burst);
-
-    printf("Average Priority: %.2f\n", avg_priority);
-
-    for (int i = 0; i < result_count; i++) {
-
-        if (strcmp(
-                results[i].algorithm_name,
-                algorithm_names[best_class]
-            ) == 0) {
-
-            printf("KNN Recommended Algorithm: %s\n",
-                   results[i].algorithm_name);
-
-            printf("Average Waiting Time: %.2f\n",
-                   results[i].avg_waiting_time);
-
-            found = 1;
-            break;
-        }
-    }
-
-    if (!found) {
-
-        printf("Predicted Algorithm: %s\n",
-               algorithm_names[best_class]);
-
-        printf("Algorithm result not found.\n");
-    }
-
-    printf("==========================================\n");
+    return (Algorithm)best;
 }
 
+Algorithm heuristic_predict(const Process p[], int count)
+{
+    float f[KNN_FEATURES];
+    knn_features(p, count, f);
+
+    /* Similar burst times: order hardly matters, use FCFS. Else SJF. */
+    return f[2] < 0.15f * f[1] ? ALGO_FCFS : ALGO_SJF;
+}

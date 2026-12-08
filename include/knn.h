@@ -1,25 +1,25 @@
 #ifndef KNN_H
 #define KNN_H
 
-#include "process.h"
-#include "comparison.h"
+#include "scheduler.h"
 
-#define KNN_K 3
-#define KNN_TRAINING_SIZE 50
-#define KNN_FEATURE_COUNT 3
+#define KNN_K             5
+#define KNN_TRAINING_SIZE 600
+#define KNN_FEATURES      5
 
-typedef struct {
-    float process_count;
-    float avg_burst_time;
-    float avg_priority;
-    int algorithm_class;
-} TrainingSample;
+/* Features: process count, average burst, burst std deviation,
+   average gap between arrivals, average priority */
+void knn_features(const Process p[], int count, float f[KNN_FEATURES]);
 
-void knn_recommend(
-    Process processes[],
-    int count,
-    ComparisonResult results[],
-    int result_count
-);
+/* Build training data for the given RR quantum (fixed seed) */
+void knn_train(int quantum, GanttChart *chart);
+
+Algorithm knn_predict(const Process p[], int count);
+
+/* Simple hand-written rule, used as the non-AI baseline */
+Algorithm heuristic_predict(const Process p[], int count);
+
+/* Upper bound: tries all algorithms and returns the best waiting time */
+Algorithm oracle_best(const Process p[], int count, int quantum, GanttChart *chart);
 
 #endif

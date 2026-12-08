@@ -5,3 +5,4 @@ scheduler
 *.backup
 main_backup.c
 mlfq_backup.c
+results.csv

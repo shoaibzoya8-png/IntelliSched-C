@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "input.h"
 #include "memory.h"
 
 #define MAX_PAGES 100
@@ -190,27 +191,15 @@ void memory_menu(void) {
 
     printf("\n========== MEMORY MANAGEMENT ==========\n");
 
-    printf("Number of page references (1-100): ");
-    if (scanf("%d", &n) != 1 || n < 1 || n > MAX_PAGES) {
-        printf("Invalid input!\n");
-        return;
-    }
-
-    printf("Enter page reference string:\n");
+    n = read_int("Number of page references (1-100): ", 1, MAX_PAGES);
 
     for (int i = 0; i < n; i++) {
-        if (scanf("%d", &pages[i]) != 1 || pages[i] < 0) {
-            printf("Invalid page reference!\n");
-            return;
-        }
+        char prompt[32];
+        snprintf(prompt, sizeof(prompt), "Reference %d: ", i + 1);
+        pages[i] = read_int(prompt, 0, 10000);
     }
 
-    printf("Number of frames (1-20): ");
-
-    if (scanf("%d", &f) != 1 || f < 1 || f > MAX_FRAMES) {
-        printf("Invalid frame count!\n");
-        return;
-    }
+    f = read_int("Number of frames (1-20): ", 1, MAX_FRAMES);
 
     int a = fifo(pages, n, f);
     int b = lru(pages, n, f);

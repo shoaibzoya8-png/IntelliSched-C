@@ -1,116 +1,125 @@
 #include <stdio.h>
-#include <string.h>
 
-#include "knn.h"
-#include "ai_scheduler.h"
 #include "process.h"
 #include "scheduler.h"
-#include "gantt.h"
+#include "input.h"
+#include "knn.h"
+#include "evaluation.h"
 #include "memory.h"
 #include "bankers.h"
 #include "deadlock.h"
-#include "comparison.h"
+#include "real_exec.h"
 
-int main() {
+static GanttChart chart;    /* large, so not kept on the stack */
 
+static void print_result(Algorithm a, const Process p[], int count, int quantum)
+{
+    Process out[MAX_PROCESSES];
+    Metrics m = run_algorithm(a, p, count, quantum, out, &chart);
+
+    printf("\n========== %s ==========\n", algorithm_name(a));
+    printf("%-8s %-8s %-12s %-10s %-12s %-10s\n",
+           "PID", "Start", "Completion", "Waiting", "Turnaround", "Response");
+
+    for (int i = 0; i < count; i++)
+        printf("P%-7d %-8d %-12d %-10d %-12d %-10d\n",
+               out[i].pid, out[i].start_time, out[i].completion_time,
+               out[i].waiting_time, out[i].turnaround_time, out[i].response_time);
+
+    printf("Average Waiting %.2f | Turnaround %.2f | Response %.2f\n",
+           m.waiting, m.turnaround, m.response);
+
+    display_gantt_chart(&chart);
+}
+
+static void compare_all(const Process p[], int count, int quantum)
+{
+    for (int a = 0; a < ALGO_COUNT; a++)
+        print_result((Algorithm)a, p, count, quantum);
+
+    printf("\n========== COMPARISON ==========\n");
+    printf("%-15s %-12s %-12s %-12s\n", "Algorithm", "Waiting", "Turnaround", "Response");
+
+    for (int a = 0; a < ALGO_COUNT; a++) {
+        Metrics m = run_algorithm((Algorithm)a, p, count, quantum, 0, &chart);
+        printf("%-15s %-12.2f %-12.2f %-12.2f\n",
+               algorithm_name((Algorithm)a), m.waiting, m.turnaround, m.response);
+    }
+}
+
+/* The AI makes the scheduling decision and that algorithm is executed */
+static void ai_schedule(const Process p[], int count, int quantum)
+{
+    knn_train(quantum, &chart);
+
+    Algorithm chosen = knn_predict(p, count);
+    Algorithm best = oracle_best(p, count, quantum, &chart);
+
+    printf("\nKNN chose: %s. Running it now.\n", algorithm_name(chosen));
+    print_result(chosen, p, count, quantum);
+
+    float ai = run_algorithm(chosen, p, count, quantum, 0, &chart).waiting;
+    float top = run_algorithm(best, p, count, quantum, 0, &chart).waiting;
+
+    printf("\nCheck against oracle: best is %s (%.2f), KNN got %.2f\n",
+           algorithm_name(best), top, ai);
+}
+
+/* AI picks the algorithm, then real Linux processes run in that order */
+static void ai_real_run(const Process p[], int count, int quantum)
+{
+    knn_train(quantum, &chart);
+
+    Algorithm chosen = knn_predict(p, count);
+    Metrics m = run_algorithm(chosen, p, count, quantum, 0, &chart);
+
+    printf("\nKNN chose: %s. Starting real processes (Ctrl+C to stop)...\n\n",
+           algorithm_name(chosen));
+
+    if (run_real(p, count, &chart))
+        printf("Simulated average waiting: %.1f ms\n", m.waiting * TICK_MS);
+}
+
+int main(void)
+{
     Process processes[MAX_PROCESSES];
-    Process fcfs_processes[MAX_PROCESSES];
-    Process sjf_processes[MAX_PROCESSES];
-    Process rr_processes[MAX_PROCESSES];
-    Process priority_processes[MAX_PROCESSES];
-    Process mlfq_processes[MAX_PROCESSES];
-
-    GanttChart chart;
-
-    ComparisonResult results[MAX_ALGORITHMS] = {0};
-    int result_count = 0;
-
     int count = 0;
+    int quantum = 2;
 
-    printf("\n====================================\n");
-    printf("          INTELLISCHED-C\n");
-    printf("    AI-Based CPU Scheduling System\n");
-    printf("====================================\n");
+    while (1) {
+        printf("\n====================================\n");
+        printf("          INTELLISCHED-C\n");
+        printf("====================================\n");
+        printf("1. Enter processes (current: %d)\n", count);
+        printf("2. Set time quantum (current: %d)\n", quantum);
+        printf("3. Run and compare all schedulers\n");
+        printf("4. AI scheduler (KNN decides)\n");
+        printf("5. Evaluation experiments (saves results.csv)\n");
+        printf("6. Page replacement\n");
+        printf("7. Banker's algorithm\n");
+        printf("8. Deadlock detection\n");
+        printf("9. AI scheduler on REAL processes\n");
+        printf("0. Exit\n");
 
-    printf("\nWelcome to Scheduler Kingdom!\n");
+        int choice = read_int("Choice: ", 0, 9);
 
-    input_processes(processes, &count);
+        if ((choice == 3 || choice == 4 || choice == 9) && count == 0) {
+            printf("\nEnter processes first (option 1).\n");
+            continue;
+        }
 
-    if (count == 0) {
-        printf("\nNo valid processes entered.\n");
-        return 1;
+        switch (choice) {
+        case 0: return 0;
+        case 1: input_processes(processes, &count);
+                display_processes(processes, count); break;
+        case 2: quantum = read_int("Time quantum (1-100): ", 1, MAX_QUANTUM); break;
+        case 3: compare_all(processes, count, quantum); break;
+        case 4: ai_schedule(processes, count, quantum); break;
+        case 5: run_evaluation(quantum, "results.csv", &chart); break;
+        case 6: memory_menu(); break;
+        case 7: bankers_menu(); break;
+        case 8: deadlock_menu(); break;
+        case 9: ai_real_run(processes, count, quantum); break;
+        }
     }
-
-    display_processes(processes, count);
-
-    // FCFS
-    memcpy(fcfs_processes, processes, count * sizeof(Process));
-
-    fcfs_schedule(fcfs_processes, count, &chart);
-    display_gantt_chart(&chart);
-
-    record_comparison(fcfs_processes, count,
-                      "FCFS", results, &result_count);
-
-    // SJF
-    memcpy(sjf_processes, processes, count * sizeof(Process));
-
-    sjf_schedule(sjf_processes, count);
-
-    record_comparison(sjf_processes, count,
-                      "SJF", results, &result_count);
-
-    // Round Robin
-    memcpy(rr_processes, processes, count * sizeof(Process));
-
-    int quantum;
-
-    printf("\nEnter Time Quantum for Round Robin: ");
-    scanf("%d", &quantum);
-
-    if (quantum <= 0) {
-        printf("Invalid time quantum!\n");
-        return 1;
-    }
-
-    round_robin(rr_processes, count, quantum);
-
-    record_comparison(rr_processes, count,
-                      "Round Robin", results, &result_count);
-
-    // Priority
-    memcpy(priority_processes, processes, count * sizeof(Process));
-
-    priority_schedule(priority_processes, count);
-
-    record_comparison(priority_processes, count,
-                      "Priority", results, &result_count);
-
-    // MLFQ
-    memcpy(mlfq_processes, processes, count * sizeof(Process));
-
-    mlfq_schedule(mlfq_processes, count, &chart);
-    display_gantt_chart(&chart);
-
-    record_comparison(mlfq_processes, count,
-                      "MLFQ", results, &result_count);
-
-    // Display comparison
-    display_comparison(results, result_count);
-    // AI Recommendation
-    recommend_best_algorithm(results, result_count);
-    // AI Scheduler
-    ai_scheduler_recommend(processes, count, results, result_count); 
-
-    // KNN Machine Learning
-    knn_recommend(processes, count, results, result_count);
-    
-    // Other OS modules
-    memory_menu();
-
-    bankers_menu();
-
-    deadlock_menu();
-
-    return 0;
 }

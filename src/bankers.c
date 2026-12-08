@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "input.h"
 #include "bankers.h"
 
 #define MAX_P 10
@@ -18,57 +19,41 @@ void bankers_menu(void) {
 
     printf("\n========== BANKER'S ALGORITHM ==========\n");
 
-    printf("Enter number of processes (1-10): ");
-    if (scanf("%d", &n) != 1 || n < 1 || n > MAX_P) {
-        printf("Invalid process count!\n");
-        return;
-    }
-
-    printf("Enter number of resource types (1-10): ");
-    if (scanf("%d", &r) != 1 || r < 1 || r > MAX_R) {
-        printf("Invalid resource count!\n");
-        return;
-    }
-
-    printf("\nEnter Allocation Matrix:\n");
+    n = read_int("Number of processes (1-10): ", 1, MAX_P);
+    r = read_int("Number of resource types (1-10): ", 1, MAX_R);
+    printf("\nAllocation Matrix (%d values per row):\n", r);
 
     for (int i = 0; i < n; i++) {
-        printf("P%d: ", i);
+        char prompt[16];
+        snprintf(prompt, sizeof(prompt), "P%d: ", i);
+        read_row(prompt, allocation[i], r, 0, 1000);
+    }
 
-        for (int j = 0; j < r; j++) {
-            if (scanf("%d", &allocation[i][j]) != 1 ||
-                allocation[i][j] < 0) {
-                printf("Invalid allocation!\n");
-                return;
-            }
+    printf("\nMaximum Matrix (%d values per row):\n", r);
+
+    for (int i = 0; i < n; i++) {
+        char prompt[16];
+        snprintf(prompt, sizeof(prompt), "P%d: ", i);
+
+        int valid = 0;
+
+        while (!valid) {
+            read_row(prompt, maximum[i], r, 0, 1000);
+            valid = 1;
+
+            for (int j = 0; j < r; j++)
+                if (maximum[i][j] < allocation[i][j])
+                    valid = 0;
+
+            if (!valid)
+                printf("Maximum cannot be less than allocation.\n");
         }
-    }
 
-    printf("\nEnter Maximum Matrix:\n");
-
-    for (int i = 0; i < n; i++) {
-        printf("P%d: ", i);
-
-        for (int j = 0; j < r; j++) {
-            if (scanf("%d", &maximum[i][j]) != 1 ||
-                maximum[i][j] < allocation[i][j]) {
-                printf("Invalid maximum claim!\n");
-                return;
-            }
-
+        for (int j = 0; j < r; j++)
             need[i][j] = maximum[i][j] - allocation[i][j];
-        }
     }
 
-    printf("\nEnter Available Resources:\n");
-
-    for (int j = 0; j < r; j++) {
-        if (scanf("%d", &available[j]) != 1 ||
-            available[j] < 0) {
-            printf("Invalid available resources!\n");
-            return;
-        }
-    }
+    read_row("\nAvailable Resources: ", available, r, 0, 1000);
 
     printf("\n========== NEED MATRIX ==========\n");
 

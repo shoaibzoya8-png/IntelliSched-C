@@ -1,4 +1,3 @@
-#include <stdio.h>
 #include "scheduler.h"
 
 #define LEVELS 3
@@ -6,21 +5,17 @@
 static const int quantum[LEVELS] = {2, 4, 8};
 
 /* Add a process to a circular queue */
-static int enqueue(
+static void enqueue(
     int queue[LEVELS][MAX_PROCESSES],
     int rear[LEVELS],
     int size[LEVELS],
     int level,
     int index
 ) {
-    if (size[level] >= MAX_PROCESSES)
-        return 0;
-
+    /* A process is in only one queue at a time, so it cannot overflow */
     queue[level][rear[level]] = index;
     rear[level] = (rear[level] + 1) % MAX_PROCESSES;
     size[level]++;
-
-    return 1;
 }
 
 /* Remove a process from a circular queue */
@@ -68,11 +63,6 @@ void mlfq_schedule(
     int count,
     GanttChart *chart
 ) {
-    if (count <= 0 || count > MAX_PROCESSES) {
-        printf("Invalid process count!\n");
-        return;
-    }
-
     int remaining[MAX_PROCESSES];
     int quantum_left[MAX_PROCESSES];
 
@@ -87,37 +77,10 @@ void mlfq_schedule(
     int completed = 0;
     int current_time = 0;
 
-    float total_waiting = 0;
-    float total_turnaround = 0;
-    float total_response = 0;
-
-    initialize_gantt(chart);
-
-    /* Initialize processes */
     for (int i = 0; i < count; i++) {
-
-        if (processes[i].arrival_time < 0 ||
-            processes[i].burst_time <= 0) {
-
-            printf("Invalid arrival time or burst time!\n");
-            return;
-        }
-
         remaining[i] = processes[i].burst_time;
         quantum_left[i] = quantum[0];
-
-        processes[i].start_time = -1;
-        processes[i].completion_time = 0;
-        processes[i].waiting_time = 0;
-        processes[i].turnaround_time = 0;
-        processes[i].response_time = 0;
-        processes[i].remaining_time = remaining[i];
     }
-
-    printf("\n========== MLFQ SCHEDULING ==========\n");
-    printf("Level 1 Quantum: 2\n");
-    printf("Level 2 Quantum: 4\n");
-    printf("Level 3 Quantum: 8\n");
 
     while (completed < count) {
 
@@ -127,12 +90,7 @@ void mlfq_schedule(
             if (!added[i] &&
                 processes[i].arrival_time <= current_time) {
 
-                if (!enqueue(
-                    queue, rear, size, 0, i
-                )) {
-                    printf("Queue overflow!\n");
-                    return;
-                }
+                enqueue(queue, rear, size, 0, i);
 
                 added[i] = 1;
             }
@@ -181,10 +139,6 @@ void mlfq_schedule(
         /* Calculate first response time */
         if (p->start_time == -1) {
             p->start_time = current_time;
-            p->response_time =
-                current_time - p->arrival_time;
-
-            total_response += p->response_time;
         }
 
         /* Determine execution duration */
@@ -231,12 +185,7 @@ void mlfq_schedule(
             if (!added[i] &&
                 processes[i].arrival_time <= current_time) {
 
-                if (!enqueue(
-                    queue, rear, size, 0, i
-                )) {
-                    printf("Queue overflow!\n");
-                    return;
-                }
+                enqueue(queue, rear, size, 0, i);
 
                 added[i] = 1;
             }
@@ -246,15 +195,6 @@ void mlfq_schedule(
         if (remaining[index] == 0) {
 
             p->completion_time = current_time;
-
-            p->turnaround_time =
-                p->completion_time - p->arrival_time;
-
-            p->waiting_time =
-                p->turnaround_time - p->burst_time;
-
-            total_waiting += p->waiting_time;
-            total_turnaround += p->turnaround_time;
 
             completed++;
         }
@@ -268,76 +208,21 @@ void mlfq_schedule(
 
                 quantum_left[index] = quantum[next_level];
 
-                if (!enqueue(
-                    queue,
-                    rear,
-                    size,
-                    next_level,
-                    index
-                )) {
-                    printf("Queue overflow!\n");
-                    return;
-                }
+                enqueue(queue, rear, size, next_level, index);
             }
 
             else {
                 /* Level 3 uses Round Robin */
                 quantum_left[index] = quantum[selected_level];
 
-                if (!enqueue(
-                    queue,
-                    rear,
-                    size,
-                    selected_level,
-                    index
-                )) {
-                    printf("Queue overflow!\n");
-                    return;
-                }
+                enqueue(queue, rear, size, selected_level, index);
             }
         }
 
         /* Case 3: Interrupted by higher-priority arrival */
         else {
 
-            if (!enqueue(
-                queue,
-                rear,
-                size,
-                selected_level,
-                index
-            )) {
-                printf("Queue overflow!\n");
-                return;
-            }
+            enqueue(queue, rear, size, selected_level, index);
         }
     }
-
-    /* Display process results */
-    printf("\n%-10s %-12s %-12s %-12s %-12s\n",
-           "PID",
-           "Completion",
-           "Waiting",
-           "Turnaround",
-           "Response");
-
-    for (int i = 0; i < count; i++) {
-
-        printf("P%-9d %-12d %-12d %-12d %-12d\n",
-               processes[i].pid,
-               processes[i].completion_time,
-               processes[i].waiting_time,
-               processes[i].turnaround_time,
-               processes[i].response_time);
-    }
-
-    /* Display averages */
-    printf("\nAverage Waiting Time: %.2f\n",
-           total_waiting / count);
-
-    printf("Average Turnaround Time: %.2f\n",
-           total_turnaround / count);
-
-    printf("Average Response Time: %.2f\n",
-           total_response / count);
 }

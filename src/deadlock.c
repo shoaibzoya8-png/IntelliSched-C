@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "input.h"
 #include "deadlock.h"
 
 #define MAX_P 10
@@ -16,61 +17,28 @@ void deadlock_menu(void)
 
     printf("\n========== DEADLOCK DETECTION ==========\n");
 
-    printf("Enter number of processes (1-10): ");
-
-    if (scanf("%d", &n) != 1 || n < 1 || n > MAX_P) {
-        printf("Invalid process count!\n");
-        return;
-    }
-
-    printf("Enter number of resource types (1-10): ");
-
-    if (scanf("%d", &r) != 1 || r < 1 || r > MAX_R) {
-        printf("Invalid resource count!\n");
-        return;
-    }
-
-    printf("\nEnter Allocation Matrix:\n");
-    printf("Enter %d values on each process line.\n", r);
+    n = read_int("Number of processes (1-10): ", 1, MAX_P);
+    r = read_int("Number of resource types (1-10): ", 1, MAX_R);
+    printf("\nAllocation Matrix (%d values per row):\n", r);
 
     for (int i = 0; i < n; i++) {
-        printf("P%d: ", i);
-
-        for (int j = 0; j < r; j++) {
-            if (scanf("%d", &allocation[i][j]) != 1 ||
-                allocation[i][j] < 0) {
-                printf("Invalid allocation value!\n");
-                return;
-            }
-        }
+        char prompt[16];
+        snprintf(prompt, sizeof(prompt), "P%d: ", i);
+        read_row(prompt, allocation[i], r, 0, 1000);
     }
 
-    printf("\nEnter Request Matrix:\n");
-    printf("Enter %d values on each process line.\n", r);
+    printf("\nRequest Matrix (%d values per row):\n", r);
 
     for (int i = 0; i < n; i++) {
-        printf("P%d: ", i);
-
-        for (int j = 0; j < r; j++) {
-            if (scanf("%d", &request[i][j]) != 1 ||
-                request[i][j] < 0) {
-                printf("Invalid request value!\n");
-                return;
-            }
-        }
+        char prompt[16];
+        snprintf(prompt, sizeof(prompt), "P%d: ", i);
+        read_row(prompt, request[i], r, 0, 1000);
     }
 
-    printf("\nEnter Available Resources (%d values):\n", r);
+    read_row("\nAvailable Resources: ", available, r, 0, 1000);
 
-    for (int j = 0; j < r; j++) {
-        if (scanf("%d", &available[j]) != 1 ||
-            available[j] < 0) {
-            printf("Invalid available resource value!\n");
-            return;
-        }
-
+    for (int j = 0; j < r; j++)
         work[j] = available[j];
-    }
 
     for (int i = 0; i < n; i++) {
         int zero_allocation = 1;
